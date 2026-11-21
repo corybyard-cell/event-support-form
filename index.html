@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ROOT build 2026-11-18 -->
+<!-- test build 2026-11-18 -->
 <html>
 <head>
   <meta charset="utf-8">
@@ -13,20 +13,36 @@
     .numberInput{ width:60px; padding:4px; }
     .optionLine{ display:block; margin-left:20px; margin-top:2px; }
     button{ margin-top:20px; margin-right:10px; padding:6px 14px; }
-    #status{ margin-top:16px; font-weight:bold; }
+    .actionBtn{
+      font-size: 18px;
+      font-weight: bold;
+      padding: 14px 28px;
+      margin: 20px 16px 0 0;
+      color: #ffffff;
+     /*  background-color: #555;      fallback if no color is set in Config */
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .actionBtn:hover{ filter: brightness(0.9); }
+    .actionBtn:disabled{ opacity: 0.6; cursor: default; }    #status{ margin-top:16px; font-weight:bold; }
     .ok{ color:#1a7f37; } .err{ color:#b42318; }
+    /* NEW */
+    .intro{ white-space:pre-wrap; margin-bottom:12px; }
+    #status.msg{ white-space:pre-wrap; font-weight:normal; color:inherit; }
   </style>
 </head>
 <body>
 
 <h2 id="title">Loading…</h2>
 
+<!-- NEW: optional header text (formJson.intro) -->
+<div id="intro" class="intro" style="display:none"></div>
+
 <form id="dynamicForm" style="display:none">
   <div id="formContainer"></div>
-  <div class="form-buttons">
-    <button type="button" id="saveBtn">Save</button>
-    <button type="button" id="submitBtn">Submit</button>
-  </div>
+  <!-- NEW: buttons are rendered from formJson.buttons (default Save / Submit) -->
+  <div class="form-buttons" id="formButtons"></div>
 </form>
 <div id="status"></div>
 
@@ -37,10 +53,12 @@ const BACKENDS = {
   test: "https://script.google.com/macros/s/AKfycbzXzV1QFi7xPtBXeZAK8fZvjAZGo1n3fCVEQekxwowbBXNkZObDW1_RHRqj16WTvIM/exec"
 };
 
-const params    = new URLSearchParams(location.search);
-const EXEC      = BACKENDS[params.get("env")] || BACKENDS.prod;
-const sourceKey = params.get("sourceKey");
-const eventId   = params.get("eventId");
+const params     = new URLSearchParams(location.search);
+const ENV        = params.get("env");
+const EXEC       = BACKENDS[ENV] || BACKENDS.prod;
+const sourceKey  = params.get("sourceKey");
+const eventId    = params.get("eventId");
+const pageAction = params.get("action");      // NEW: one-click links such as &action=no
 let formConfig = null;
 let rowData = {};
 
@@ -50,27 +68,87 @@ function setStatus(msg, ok) {
   statusEl.className = ok ? "ok" : "err";
 }
 
+/* NEW: show a server-supplied result as PLAIN TEXT (never as HTML, because the
+   wording can contain event titles that originate in outside email) */
+function showMessage(text) {
+  document.getElementById("dynamicForm").style.display = "none";
+  document.getElementById("intro").style.display = "none";
+  statusEl.textContent = text;
+  statusEl.className = "msg";
+}
+
+/* NEW: open another form for the same event (keeps the env marker) */
+function goToForm(nextKey, id) {
+  const next = new URLSearchParams();
+  if (ENV) next.set("env", ENV);
+  next.set("sourceKey", nextKey);
+  next.set("eventId", id || eventId);
+  location.href = location.pathname + "?" + next.toString();
+}
+
 async function load() {
   if (!sourceKey || !eventId) {
     document.getElementById("title").textContent = "Event Support Form";
     setStatus("Missing sourceKey or eventId. Please use the link in your notification email.", false);
     return;
   }
+
+  // NEW: one-click action link (e.g. the NO link in the booking email)
+  if (pageAction) {
+    await runAction();
+    return;
+  }
+
   try {
     const url = EXEC + "?action=getForm&sourceKey=" + encodeURIComponent(sourceKey) +
                 "&eventId=" + encodeURIComponent(eventId);
     const res = await fetch(url);
     const data = JSON.parse(await res.text());
+    if (data.maintenance) { setStatus("", true); showMessage(data.message); return; }
     formConfig = typeof data.formJson === "string" ? JSON.parse(data.formJson) : data.formJson;
     rowData = data.rowData || {};
     document.getElementById("title").textContent = formConfig.title;
     document.title = formConfig.title;
+    renderIntro();
     renderForm();
+    renderButtons();
     document.getElementById("dynamicForm").style.display = "";
   } catch (err) {
     document.getElementById("title").textContent = "Event Support Form";
     setStatus("Could not load the form. Please check the link or try again later.", false);
     console.error(err);
+  }
+}
+
+/* NEW */
+async function runAction() {
+  document.getElementById("title").textContent = "Event Support";
+  setStatus("Working…", true);
+  try {
+    const url = EXEC + "?sourceKey=" + encodeURIComponent(sourceKey) +
+                "&eventId=" + encodeURIComponent(eventId) +
+                "&action=" + encodeURIComponent(pageAction) + "&format=json";
+    const res = await fetch(url);
+    const data = JSON.parse(await res.text());
+    if (data.ok) {
+      showMessage(data.message || "Thank you. Your response has been recorded.");
+    } else {
+      if (data.maintenance) { showMessage(data.message);
+        return; }
+      setStatus("We could not process this link. Please contact the Event Coordinator.", false);
+    }
+  } catch (err) {
+    console.error(err);
+    setStatus("Something went wrong. Please try the link again.", false);
+  }
+}
+
+/* NEW */
+function renderIntro() {
+  const el = document.getElementById("intro");
+  if (formConfig.intro) {
+    el.textContent = formConfig.intro;
+    el.style.display = "";
   }
 }
 
@@ -96,6 +174,8 @@ function renderForm() {
       input.name = fieldName;
       input.value = current || "";
       if (item.width) input.style.width = item.width;
+      if (item.required) input.required = true;     // NEW
+      if (item.readonly) input.readOnly = true;     // NEW
       container.appendChild(input);
     }
     else if (item.type === "NUMBER") {
@@ -105,6 +185,7 @@ function renderForm() {
       input.name = fieldName;
       input.value = current || "";
       if (item.width) input.style.width = item.width;
+      if (item.required) input.required = true;     // NEW
       container.appendChild(input);
     }
     else if (item.type === "MULTIPLE_CHOICE") {
@@ -115,6 +196,7 @@ function renderForm() {
         radio.type = "radio";
         radio.name = fieldName;
         radio.value = choice;
+        if (item.required) radio.required = true;  // NEW
         if (current === choice) radio.checked = true;
         label.appendChild(radio);
         label.appendChild(document.createTextNode(" " + choice));
@@ -140,39 +222,74 @@ function renderForm() {
   });
 }
 
-async function send(action) {
-  const saveBtn = document.getElementById("saveBtn");
-  const submitBtn = document.getElementById("submitBtn");
-  saveBtn.disabled = submitBtn.disabled = true;
-  setStatus("Sending…", true);
+/* NEW: buttons from Config; falls back to the original Save / Submit pair.
+   A button with "validate": true runs the browser's required-field check first. */
+function renderButtons() {
+  const holder = document.getElementById("formButtons");
+  holder.innerHTML = "";
+  const buttons = formConfig.buttons || [
+    { label: "Save",   action: "save" },
+    { label: "Submit", action: "submit" }
+  ];
+  buttons.forEach(b => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "actionBtn";
+    btn.textContent = b.label;
+    if (b.color) btn.style.backgroundColor = b.color;
+    btn.addEventListener("click", () => send(b));
+    holder.appendChild(btn);
+  });
+}
+async function send(b) {
+  const form = document.getElementById("dynamicForm");
+  if (b.validate && !form.reportValidity()) return;   // NEW
+
+  const buttons = document.querySelectorAll(".actionBtn");
+  buttons.forEach(x => x.disabled = true);
+  setStatus(b.pending || "Sending…", true);
 
   // URL-encoded body = same shape as a native form post, and a "simple"
   // request, so no CORS preflight. Repeated keys (checkboxes) are preserved.
-  const body = new URLSearchParams(new FormData(document.getElementById("dynamicForm")));
+  const body = new URLSearchParams(new FormData(form));
   body.set("title", formConfig.title);
-  body.set("action", action);
+  body.set("action", b.action);
+  body.set("sourceKey", sourceKey);                    // NEW
   if (!body.has("Event ID")) body.set("Event ID", eventId);
 
+  let keepDisabled = false;
   try {
     const res = await fetch(EXEC, { method: "POST", body });
     const result = JSON.parse(await res.text());
     if (result.ok) {
-      setStatus(action === "save"
+      if (result.next) {                               // NEW: open the next form
+        keepDisabled = true;
+        goToForm(result.next, result.eventId);
+        return;
+      }
+      if (result.message) {                            // NEW: server-supplied result text
+        keepDisabled = true;
+        showMessage(result.message);
+        return;
+      }
+      setStatus(b.action === "save"
         ? "Saved. You can return to this same link later to continue."
         : "Submitted. Thank you!", true);
     } else {
-      setStatus("The form could not be processed. Please try again.", false);
+      if (result.maintenance) { keepDisabled = true;
+        showMessage(result.message);
+        return; }
+      console.log(result);
+      setStatus("The form could not be processed: " + (result.error || "unknown"), false);
     }
   } catch (err) {
     console.error(err);
     setStatus("Something went wrong sending the form. Please try again.", false);
   } finally {
-    saveBtn.disabled = submitBtn.disabled = false;
+    if (!keepDisabled) buttons.forEach(x => x.disabled = false);
   }
 }
 
-document.getElementById("saveBtn").addEventListener("click", () => send("save"));
-document.getElementById("submitBtn").addEventListener("click", () => send("submit"));
 load();
 </script>
 </body>
