@@ -120,7 +120,7 @@ async function load() {
   }
 }
 
-/* NEW */
+/* NEW 
 async function runAction() {
   document.getElementById("title").textContent = "Event Support";
   setStatus("Working…", true);
@@ -142,7 +142,61 @@ async function runAction() {
     setStatus("Something went wrong. Please try the link again.", false);
   }
 }
+replaced <- 12172026 -> */
+/* One-click actions that change data must wait for a real click. */
+const CONFIRM_ACTIONS = ["no"];
 
+async function runAction() {
+  document.getElementById("title").textContent = "Event Support";
+  if (CONFIRM_ACTIONS.includes(pageAction)) {
+    showConfirm();            // nothing is sent to the script yet
+    return;
+  }
+  await sendAction(false);
+}
+
+function showConfirm() {
+  document.getElementById("title").textContent = "Report a problem with this booking";
+  statusEl.className = "msg";
+  statusEl.textContent =
+    "Event ID: " + eventId + "\n\n" +
+    "Press the button below to tell the Event Coordinator that this booking is incorrect.\n" +
+    "Your report has not been sent yet.";
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "actionBtn";
+  btn.style.backgroundColor = "#b42318";
+  btn.textContent = "Send report";
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    await sendAction(true);
+    btn.remove();             // the result message replaces the button
+  });
+  statusEl.after(btn);
+}
+
+async function sendAction(confirmed) {
+  setStatus("Working…", true);
+  try {
+    const url = EXEC + "?sourceKey=" + encodeURIComponent(sourceKey) +
+                "&eventId=" + encodeURIComponent(eventId) +
+                "&action=" + encodeURIComponent(pageAction) + "&format=json" +
+                (confirmed ? "&confirmed=1" : "");
+    const res = await fetch(url);
+    const data = JSON.parse(await res.text());
+    if (data.ok) {
+      showMessage(data.message || "Thank you. Your response has been recorded.");
+    } else {
+      if (data.maintenance) { showMessage(data.message); return; }
+      setStatus("We could not process this link. Please contact the Event Coordinator.", false);
+    }
+  } catch (err) {
+    console.error(err);
+    setStatus("Something went wrong. Please try the link again.", false);
+  }
+}
+  
 /* NEW */
 function renderIntro() {
   const el = document.getElementById("intro");
