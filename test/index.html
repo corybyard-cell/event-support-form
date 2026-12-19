@@ -55,7 +55,8 @@ const BACKENDS = {
 
 const params     = new URLSearchParams(location.search);
 const ENV        = params.get("env");
-const EXEC       = BACKENDS[ENV] || BACKENDS.test;   // TEST COPY: defaults to test backendconst sourceKey  = params.get("sourceKey"); <- 12192026 ->
+const EXEC       = BACKENDS[ENV] || BACKENDS.test;
+const sourceKey  = params.get("sourceKey");
 const eventId    = params.get("eventId");
 const pageAction = params.get("action");      // NEW: one-click links such as &action=no
 let formConfig = null;
